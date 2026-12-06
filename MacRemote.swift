@@ -62,7 +62,19 @@ let consumerNames: [Int: String] = [
     0x223:"Home", 0x224:L("Geri","Back"), 0x30:L("Güç","Power"), 0xE9:L("Ses +","Vol +"), 0xEA:L("Ses −","Vol −"), 0xE2:L("Sessiz","Mute"),
     0xCD:L("Oynat/Duraklat","Play/Pause"), 0xB5:L("Sonraki","Next"), 0xB6:L("Önceki","Previous")
 ]
+let padSynthNames: [Int: String] = [
+    0x100:L("D-pad Yukarı","D-pad Up"), 0x101:L("D-pad Sağ","D-pad Right"), 0x102:L("D-pad Aşağı","D-pad Down"), 0x103:L("D-pad Sol","D-pad Left"),
+    0x110:L("Sol çubuk Sol","Left stick Left"), 0x111:L("Sol çubuk Sağ","Left stick Right"),
+    0x112:L("Sol çubuk Yukarı","Left stick Up"), 0x113:L("Sol çubuk Aşağı","Left stick Down"),
+    0x114:L("Eksen Z −","Axis Z −"), 0x115:L("Eksen Z +","Axis Z +"),
+    0x116:L("Sağ çubuk Sol","Right stick Left"), 0x117:L("Sağ çubuk Sağ","Right stick Right"),
+    0x118:L("Sağ çubuk Yukarı","Right stick Up"), 0x119:L("Sağ çubuk Aşağı","Right stick Down"),
+    0x11A:L("Eksen Rz −","Axis Rz −"), 0x11B:L("Eksen Rz +","Axis Rz +"),
+    0x120:L("Tetik (gaz)","Trigger (accel)"), 0x121:L("Tetik (fren)","Trigger (brake)")
+]
 func sourceName(_ page: Int, _ usage: Int) -> String {
+    if page == 0x09 { return L("Oyun kolu düğmesi ", "Gamepad button ") + "\(usage)" }
+    if page == 0x01, let n = padSynthNames[usage] { return n }
     if page == 0x0C, let n = consumerNames[usage] { return "\(n) (0x\(String(usage, radix: 16)))" }
     return L("Tuş", "Key") + " (" + codeLabel(page, usage) + ")"
 }
@@ -410,6 +422,57 @@ func info(_ dev: IOHIDDevice) -> DevInfo {
     return i
 }
 
+// ---------- Oyun kolu (Xbox vb.) ----------
+// Düğmeler (sayfa 0x09) doğrudan geçer. D-pad (hat) ve analog eksenler/tetikler,
+// sahte "dijital" tuşlara çevrilir (sayfa 0x01, kullanım 0x100+).
+var padState: [String: Bool] = [:]
+func padEmit(_ d: DevInfo, _ devKey: UnsafeMutableRawPointer, _ usage: Int, _ down: Bool) {
+    let k = "\(devKey)|\(usage)"
+    if (padState[k] ?? false) == down { return }
+    padState[k] = down
+    onHID?(d.name, 0x01, usage, down)
+}
+func handleGamepad(_ el: IOHIDElement, _ value: IOHIDValue, _ d: DevInfo) {
+    let page = Int(IOHIDElementGetUsagePage(el)), usage = Int(IOHIDElementGetUsage(el))
+    let dk = Unmanaged.passUnretained(IOHIDElementGetDevice(el)).toOpaque()
+    let v = IOHIDValueGetIntegerValue(value)
+    let lo = IOHIDElementGetLogicalMin(el), hi = IOHIDElementGetLogicalMax(el)
+    if page == 0x01 && usage == 0x39 {                      // D-pad (hat switch)
+        var up = false, right = false, down = false, left = false
+        if v >= lo && v <= hi && hi - lo == 7 {
+            let i = Int(v - lo)                             // 0=K 1=KD 2=D 3=GD 4=G 5=GB 6=B 7=KB
+            up = [0, 1, 7].contains(i); right = [1, 2, 3].contains(i)
+            down = [3, 4, 5].contains(i); left = [5, 6, 7].contains(i)
+        }
+        padEmit(d, dk, 0x100, up); padEmit(d, dk, 0x101, right)
+        padEmit(d, dk, 0x102, down); padEmit(d, dk, 0x103, left)
+        return
+    }
+    guard hi > lo else { return }
+    let span = Double(hi - lo)
+    if page == 0x01 && (0x30...0x35).contains(usage) {      // X Y Z Rx Ry Rz
+        let base = 0x110 + (usage - 0x30) * 2
+        // İlk görülen değer "boşta" konumudur: min'e yakınsa tetik gibi tek yönlü eksendir
+        let rk = "\(dk)|rest|\(usage)"
+        let n01 = Double(v - lo) / span
+        if padState[rk] == nil { padState[rk] = n01 < 0.1 }
+        if padState[rk] == true {
+            let was = padState["\(dk)|\(base + 1)"] ?? false
+            padEmit(d, dk, base + 1, was ? n01 > 0.3 : n01 > 0.6)
+        } else {
+            let n = n01 * 2 - 1                              // -1 … +1
+            let wasNeg = padState["\(dk)|\(base)"] ?? false, wasPos = padState["\(dk)|\(base + 1)"] ?? false
+            padEmit(d, dk, base, wasNeg ? n < -0.4 : n < -0.7)
+            padEmit(d, dk, base + 1, wasPos ? n > 0.4 : n > 0.7)
+        }
+    } else if page == 0x02 && (usage == 0xC4 || usage == 0xC5) {   // gaz / fren (tetikler)
+        let n = Double(v - lo) / span
+        let u = usage == 0xC4 ? 0x120 : 0x121
+        let was = padState["\(dk)|\(u)"] ?? false
+        padEmit(d, dk, u, was ? n > 0.3 : n > 0.6)
+    }
+}
+
 func startHID() -> IOReturn {
     let hid = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     IOHIDManagerSetDeviceMatching(hid, nil)
@@ -417,9 +480,11 @@ func startHID() -> IOReturn {
         let el = IOHIDValueGetElement(value)
         let page = Int(IOHIDElementGetUsagePage(el))
         let usage = Int(IOHIDElementGetUsage(el))
-        guard page == 0x07 || page == 0x0C, usage > 0, usage < 0xFFFF else { return }
+        guard page == 0x07 || page == 0x0C || page == 0x09 || page == 0x01 || page == 0x02,
+              usage > 0, usage < 0xFFFF else { return }
         let d = info(IOHIDElementGetDevice(el))
         if d.ignored { return }
+        if page == 0x01 || page == 0x02 { handleGamepad(el, value, d); return }
         onHID?(d.name, page, usage, IOHIDValueGetIntegerValue(value) != 0)
     }, nil)
     IOHIDManagerRegisterDeviceMatchingCallback(hid, { _, _, _, dev in
