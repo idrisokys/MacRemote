@@ -428,41 +428,52 @@ func swipe(_ dir: SwipeDir) {
 
 // Tuş basılı tutulduğu sürece imleci/tekerleği sürekli çalıştırır (kademeli hızlanma ile)
 enum Hold {
+    struct Item { var action: String; var start: Date; var last: Date }
+    static var items: [String: Item] = [:]
     static var timer: Timer?
-    static var heldKey = ""
-    static var action = ""
-    static var start = Date()
-    static var last = Date()
 
     static func press(_ k: String, _ a: String) {
-        if k == heldKey, timer != nil { last = Date(); return }
-        stop()
-        heldKey = k; action = a; start = Date(); last = Date()
+        if items[k] != nil { items[k]?.last = Date(); return }
+        items[k] = Item(action: a, start: Date(), last: Date())
         tick()
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { _ in Hold.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        if timer == nil {
+            let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { _ in Hold.tick() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
     }
-    static func release(_ k: String) { if k == heldKey { stop() } }
-    static func stop() { timer?.invalidate(); timer = nil; heldKey = "" }
+    static func release(_ k: String) {
+        items[k] = nil
+        if items.isEmpty { stop() }
+    }
+    static func stop() { items = [:]; timer?.invalidate(); timer = nil }
 
+    // Aynı anda basılı birden fazla yön birleştirilir: yukarı + sağ = sağ üst çapraz
     static func tick() {
         let now = Date()
-        if now.timeIntervalSince(last) > 3 { stop(); return } // bırakma sinyali kaçarsa güvenlik
-        let f = 0.35 + 0.65 * min(1, now.timeIntervalSince(start) / 0.7)
-        let v = max(1, moveSpeed.value * f)
-        let sc = Int32(max(1, scrollSpeed.value * f))
-        switch action {
-        case "moveUp": moveCursor(dx: 0, dy: -v)
-        case "moveDown": moveCursor(dx: 0, dy: v)
-        case "moveLeft": moveCursor(dx: -v, dy: 0)
-        case "moveRight": moveCursor(dx: v, dy: 0)
-        case "scrollUp": mouseScroll(sc)
-        case "scrollDown": mouseScroll(-sc)
-        case "scrollLeft": mouseScrollH(sc)
-        case "scrollRight": mouseScrollH(-sc)
-        default: break
+        for (k, it) in items where now.timeIntervalSince(it.last) > 3 { items[k] = nil }   // bırakma sinyali kaçarsa güvenlik
+        if items.isEmpty { stop(); return }
+        var dx = 0.0, dy = 0.0, sv = 0, sh = 0
+        for it in items.values {
+            let f = 0.35 + 0.65 * min(1, now.timeIntervalSince(it.start) / 0.7)
+            let v = max(1, moveSpeed.value * f)
+            let sc = Int(max(1, scrollSpeed.value * f))
+            switch it.action {
+            case "moveUp": dy -= v
+            case "moveDown": dy += v
+            case "moveLeft": dx -= v
+            case "moveRight": dx += v
+            case "scrollUp": sv += sc
+            case "scrollDown": sv -= sc
+            case "scrollLeft": sh += sc
+            case "scrollRight": sh -= sc
+            default: break
+            }
         }
+        if dx != 0 && dy != 0 { dx *= 0.7071; dy *= 0.7071 }      // çaprazda hız aynı kalsın
+        if dx != 0 || dy != 0 { moveCursor(dx: dx, dy: dy) }
+        if sv != 0 { mouseScroll(Int32(sv)) }
+        if sh != 0 { mouseScrollH(Int32(sh)) }
     }
 }
 
@@ -760,15 +771,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var table: [String: Mapping] = [:]
     var assigning = false
     var editLayer = 0
-    var layerKey: String? = UserDefaults.standard.string(forKey: "layerKey")
+    var layerKey: String? = nil   // profil tuşu kaldırıldı (tek profil)
     var profile = 0                      // 0, 1, 2 -> Profil 1, 2, 3
-    let profileCount = 3
+    let profileCount = 1
     var pickingLayer = false
     var recordingCombo = false
     var comboAcc = Set<String>(), comboDown = Set<String>()
     let comboBtn = NSButton(title: "", target: nil, action: nil)
     let comboClear = NSButton(title: "✕", target: nil, action: nil)
-    let padDefaultsBtn = NSButton(title: L("Xbox varsayılanlarını yükle", "Load Xbox defaults"), target: nil, action: nil)
+    let padDefaultsBtn = NSButton(title: L("Xbox varsayılan", "Xbox defaults"), target: nil, action: nil)
     let daemonChk = NSButton(checkboxWithTitle: L("Arka planda dinle (açılışta başlat)", "Listen in background (start at login)"), target: nil, action: nil)
     var daemonEnabled: Bool { UserDefaults.standard.bool(forKey: "daemonEnabled") }
     var lastProfileSwitch = Date.distantPast
@@ -789,9 +800,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let o = l.oldButtons
         var d: [(Int, Int, Int?, String?)] = [
             (0x09, 1, 49, nil),                    // A → Boşluk
-            (0x09, 2, 53, nil),                    // B → Esc
+            (0x09, 2, nil, "back"),               // B → fare geri tuşu
             (0x09, o ? 4 : 3, 36, nil),            // X → Enter
-            (0x09, o ? 5 : 4, 1007, nil),          // Y → Sessiz
+            (0x09, o ? 5 : 4, nil, "forward"),     // Y → fare ileri tuşu
             (0x09, o ? 12 : 8, 1002, nil),         // Start (Menü) → Parlaklık +
             (0x09, o ? 11 : 7, 1003, nil),         // Select (Görünüm) → Parlaklık −
             (0x09, o ? 8 : 6, nil, "left"),        // R (RB) → sol tık
@@ -913,11 +924,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         padDefaultsBtn.toolTip = L("Bağlı Xbox kolunun atamalarını varsayılana sıfırlar (Profil 1).", "Resets the connected Xbox controller's mappings to defaults (Profile 1).")
 
         var views: [NSView] = [Layout.row([title, exitBtn]), perm,
-                               Layout.row([assignBtn, layerBtn, layerClear], spacing: 6), last,
-                               Layout.row([comboBtn, comboClear], spacing: 6), daemonChk, padDefaultsBtn,
-                               Layout.row([devLbl, popup])]
+                               Layout.row([assignBtn, comboBtn, comboClear], spacing: 6), last,
+                               daemonChk,
+                               Layout.row([devLbl, popup, padDefaultsBtn], spacing: 6)]
         views.append(contentsOf: [moveSpeed, scrollSpeed, swipeV, swipeH].map { $0.view as NSView })
-        views.append(contentsOf: [profLbl, seg] as [NSView])
         let header = NSStackView(views: views)
         header.orientation = .vertical; header.alignment = .leading; header.spacing = 8
         header.edgeInsets = NSEdgeInsets(top: 12, left: 15, bottom: 0, right: 15)
@@ -1013,6 +1023,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupStatusItem()
 
         hidErr = startHID()
+        UserDefaults.standard.removeObject(forKey: "layerKey")
         writeGUIPid()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in removeGUIPid() }
         if daemonEnabled { installDaemon() }       // uygulama yeri değiştiyse dinleyiciyi güncelle
@@ -1148,10 +1159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func updateComboUI() {
         if recordingCombo {
-            comboBtn.title = L("Tuşlara birlikte bas, sonra bırak…", "Hold the keys together, then release…"); return
+            comboBtn.title = L("Tuşlara birlikte bas…", "Hold keys together…"); return
         }
         if comboKeys.isEmpty {
-            comboBtn.title = L("Aç/kapat kombinasyonu: Seç…", "Open/quit combo: Choose…")
+            comboBtn.title = L("Aç/kapat: Seç…", "Open/quit: Choose…")
             comboBtn.toolTip = L("Gamepad'de birlikte basılacak tuşları seç", "Choose the gamepad keys to press together")
             return
         }

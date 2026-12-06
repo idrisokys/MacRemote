@@ -51,12 +51,6 @@ Atama modundayken kumandadaki tuşlar atamalarını çalıştırmaz, böylece ku
 ## Gamepad ile uygulamayı aç/kapat
 Pencerede **Aç/kapat kombinasyonu** düğmesine tıkla, gamepad'de istediğin tuşlara (ör. Menü + Görünüm) **birlikte bas**, hepsini bırak; kombinasyon kaydedilir. **Arka planda dinle** kutusunu işaretlersen küçük bir dinleyici oturum açılışında başlar (LaunchAgent) ve uygulama kapalıyken de kombinasyonu bekler: uygulama kapalıysa **açar**, açıksa **kapatır**. Kutu işaretli değilse kombinasyon yalnızca açık uygulamayı kapatır. Uygulamayı taşırsan bir kez açman yeterli, dinleyici yeni yolu kendisi günceller. Dinleyici de **Giriş İzleme** izni ister (uygulamayla aynı izin).
 
-## Profiller (3 profil, tek basışla geçiş)
-**Atamayı başlat** düğmesinin sağındaki **Profil tuşu** düğmesine tıklayıp kumandada bir tuşa basarak profil tuşunu seç (yanındaki ✕ ile kaldırılır). O tuşa **her basışta** sıradaki profile geçilir: Profil 1 → Profil 2 → Profil 3 → Profil 1. Geçişte kısa bir "pop" sesi çalar; aktif profil pencerede "Aktif profil" satırında yazar.
-
-- **Profil 1 / Profil 2 / Profil 3** seçiciyle düzenlediğin profili değiştirirsin. **Atamayı başlat** modunda kumandada bastığın tuşlar seçili profile eklenir.
-- Profil tuşu yalnızca profil değiştirir, ona ayrıca eylem atanmaz.
-
 ## Fare modu
 Her satırdaki **⋯** menüsünden klavye tuşu yerine bir **fare eylemi** seçebilirsin:
 sol tık, sağ tık, orta tık, çift tık, tekerlek yukarı/aşağı ve imleci yukarı/aşağı/sola/sağa hareket ettirme.
