@@ -796,30 +796,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var selected: String? = UserDefaults.standard.string(forKey: "device")
 
     // Xbox varsayılan atamaları: tuşlar kullanıcının istediği gibi hazır gelir
-    func padDefaults(_ l: PadLayout) -> [(Int, Int, Int?, String?)] {
+    func padDefaults(_ l: PadLayout) -> [(Int, Int, [Int], String?)] {
         let o = l.oldButtons
-        var d: [(Int, Int, Int?, String?)] = [
-            (0x09, 1, 49, nil),                    // A → Boşluk
-            (0x09, 2, nil, "back"),               // B → fare geri tuşu
-            (0x09, o ? 4 : 3, 36, nil),            // X → Enter
-            (0x09, o ? 5 : 4, nil, "forward"),     // Y → fare ileri tuşu
-            (0x09, o ? 12 : 8, 1002, nil),         // Start (Menü) → Parlaklık +
-            (0x09, o ? 11 : 7, 1003, nil),         // Select (Görünüm) → Parlaklık −
-            (0x09, o ? 8 : 6, nil, "left"),        // R (RB) → sol tık
-            (0x09, o ? 7 : 5, nil, "right"),       // L (LB) → sağ tık
-            (0x01, 0x100, 126, nil), (0x01, 0x102, 125, nil),       // D-pad → yön tuşları
-            (0x01, 0x103, 123, nil), (0x01, 0x101, 124, nil),
-            (0x01, 0x110, nil, "scrollLeft"), (0x01, 0x111, nil, "scrollRight"),   // sol çubuk → kaydırma
-            (0x01, 0x112, nil, "scrollUp"), (0x01, 0x113, nil, "scrollDown")
+        var d: [(Int, Int, [Int], String?)] = [
+            (0x09, 1, [36], nil),                       // A → Enter
+            (0x09, 2, [53], nil),                       // B → Esc
+            (0x09, o ? 4 : 3, [1007], nil),             // X → Sessiz
+            (0x09, o ? 5 : 4, [], "forward"),           // Y → fare ileri tuşu
+            (0x09, o ? 12 : 8, [1002], nil),            // Start (Menü) → Parlaklık +
+            (0x09, o ? 11 : 7, [1003], nil),            // Select (Görünüm) → Parlaklık −
+            (0x09, o ? 8 : 6, [], "left"),              // R (RB) → sol tık
+            (0x09, o ? 7 : 5, [], "right"),             // L (LB) → sağ tık
+            (0x09, o ? 15 : 10, [], "back"),            // R3 (sağ çubuğa bas) → fare geri tuşu
+            (0x09, o ? 14 : 9, [59, 55, 3], nil),       // L3 (sol çubuğa bas) → ⌃ ⌘ F
+            (0x01, 0x100, [126], nil), (0x01, 0x102, [125], nil),       // D-pad → yön tuşları
+            (0x01, 0x103, [123], nil), (0x01, 0x101, [124], nil),
+            (0x01, 0x110, [], "scrollLeft"), (0x01, 0x111, [], "scrollRight"),   // sol çubuk → kaydırma
+            (0x01, 0x112, [], "scrollUp"), (0x01, 0x113, [], "scrollDown")
         ]
         if l.oldAxes {      // sağ çubuk Z/Rz, tetikler gaz/fren
-            d += [(0x01, 0x114, nil, "moveLeft"), (0x01, 0x115, nil, "moveRight"),
-                  (0x01, 0x11A, nil, "moveUp"), (0x01, 0x11B, nil, "moveDown"),
-                  (0x01, 0x120, 1000, nil), (0x01, 0x121, 1001, nil)]
+            d += [(0x01, 0x114, [], "moveLeft"), (0x01, 0x115, [], "moveRight"),
+                  (0x01, 0x11A, [], "moveUp"), (0x01, 0x11B, [], "moveDown"),
+                  (0x01, 0x120, [1000], nil), (0x01, 0x121, [1001], nil)]
         } else {            // sağ çubuk Rx/Ry, tetikler Z/Rz
-            d += [(0x01, 0x116, nil, "moveLeft"), (0x01, 0x117, nil, "moveRight"),
-                  (0x01, 0x118, nil, "moveUp"), (0x01, 0x119, nil, "moveDown"),
-                  (0x01, 0x11B, 1000, nil), (0x01, 0x115, 1001, nil)]
+            d += [(0x01, 0x116, [], "moveLeft"), (0x01, 0x117, [], "moveRight"),
+                  (0x01, 0x118, [], "moveUp"), (0x01, 0x119, [], "moveDown"),
+                  (0x01, 0x11B, [1000], nil), (0x01, 0x115, [1001], nil)]
         }
         return d
     }
@@ -837,8 +839,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             rows.removeAll { $0.device == name && $0.layer == 0 }
         }
-        for (pg, us, key, mouse) in padDefaults(l) {
-            addRow(Row(device: name, page: pg, usage: us, k1: key, k2: nil, mouse: mouse, layer: 0), filter: false)
+        for (pg, us, ks, mouse) in padDefaults(l) {
+            addRow(Row(device: name, page: pg, usage: us, k1: ks.first, k2: ks.count > 1 ? ks[1] : nil,
+                       k3: ks.count > 2 ? ks[2] : nil, mouse: mouse, layer: 0), filter: false)
         }
         commit(); applyFilter()
     }
