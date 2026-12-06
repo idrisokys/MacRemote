@@ -474,6 +474,9 @@ var activeBox: KeyBox?
 
 // Cihaz adı/üretici bilgisi cihaz başına bir kez okunur (her tuş olayında IOKit sorgusu yapılmaz)
 struct DevInfo { let name: String; let ignored: Bool }
+// Xbox kolunun macOS'ta gösterdiği düzen (yazılım sürümüne göre iki farklı HID düzeni var)
+struct PadLayout { var oldButtons: Bool; var oldAxes: Bool }
+var padLayouts: [String: PadLayout] = [:]
 var devInfo: [UnsafeMutableRawPointer: DevInfo] = [:]
 
 func info(_ dev: IOHIDDevice) -> DevInfo {
@@ -483,6 +486,19 @@ func info(_ dev: IOHIDDevice) -> DevInfo {
     let i = DevInfo(name: IOHIDDeviceGetProperty(dev, kIOHIDProductKey as CFString) as? String ?? "Bilinmeyen",
                     ignored: vendor == 0x05AC || vendor == 0x004C)   // Apple cihazları yok sayılır
     devInfo[key] = i
+    // Gamepad mi? (D-pad + en az 8 düğme) → düzeni öğren
+    let els = (IOHIDDeviceCopyMatchingElements(dev, nil, IOOptionBits(kIOHIDOptionsTypeNone)) as? [IOHIDElement]) ?? []
+    var maxBtn = 0, sim = false, hat = false
+    for e in els {
+        let pg = Int(IOHIDElementGetUsagePage(e)), us = Int(IOHIDElementGetUsage(e))
+        if pg == 0x09 { maxBtn = max(maxBtn, us) }
+        if pg == 0x02 && us == 0xC4 { sim = true }
+        if pg == 0x01 && us == 0x39 { hat = true }
+    }
+    let low = i.name.lowercased()
+    if !i.ignored && hat && maxBtn >= 8 && (low.contains("xbox") || low.contains("controller")) {
+        padLayouts[i.name] = PadLayout(oldButtons: maxBtn >= 13, oldAxes: sim)
+    }
     return i
 }
 
@@ -752,6 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var comboAcc = Set<String>(), comboDown = Set<String>()
     let comboBtn = NSButton(title: "", target: nil, action: nil)
     let comboClear = NSButton(title: "✕", target: nil, action: nil)
+    let padDefaultsBtn = NSButton(title: L("Xbox varsayılanlarını yükle", "Load Xbox defaults"), target: nil, action: nil)
     let daemonChk = NSButton(checkboxWithTitle: L("Arka planda dinle (açılışta başlat)", "Listen in background (start at login)"), target: nil, action: nil)
     var daemonEnabled: Bool { UserDefaults.standard.bool(forKey: "daemonEnabled") }
     var lastProfileSwitch = Date.distantPast
@@ -767,7 +784,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var devices: [String] = []
     var selected: String? = UserDefaults.standard.string(forKey: "device")
 
+    // Xbox varsayılan atamaları: tuşlar kullanıcının istediği gibi hazır gelir
+    func padDefaults(_ l: PadLayout) -> [(Int, Int, Int?, String?)] {
+        let o = l.oldButtons
+        var d: [(Int, Int, Int?, String?)] = [
+            (0x09, 1, 49, nil),                    // A → Boşluk
+            (0x09, 2, 53, nil),                    // B → Esc
+            (0x09, o ? 4 : 3, 36, nil),            // X → Enter
+            (0x09, o ? 5 : 4, 1007, nil),          // Y → Sessiz
+            (0x09, o ? 12 : 8, 1002, nil),         // Start (Menü) → Parlaklık +
+            (0x09, o ? 11 : 7, 1003, nil),         // Select (Görünüm) → Parlaklık −
+            (0x09, o ? 8 : 6, nil, "left"),        // R (RB) → sol tık
+            (0x09, o ? 7 : 5, nil, "right"),       // L (LB) → sağ tık
+            (0x01, 0x100, 126, nil), (0x01, 0x102, 125, nil),       // D-pad → yön tuşları
+            (0x01, 0x103, 123, nil), (0x01, 0x101, 124, nil),
+            (0x01, 0x110, nil, "scrollLeft"), (0x01, 0x111, nil, "scrollRight"),   // sol çubuk → kaydırma
+            (0x01, 0x112, nil, "scrollUp"), (0x01, 0x113, nil, "scrollDown")
+        ]
+        if l.oldAxes {      // sağ çubuk Z/Rz, tetikler gaz/fren
+            d += [(0x01, 0x114, nil, "moveLeft"), (0x01, 0x115, nil, "moveRight"),
+                  (0x01, 0x11A, nil, "moveUp"), (0x01, 0x11B, nil, "moveDown"),
+                  (0x01, 0x120, 1000, nil), (0x01, 0x121, 1001, nil)]
+        } else {            // sağ çubuk Rx/Ry, tetikler Z/Rz
+            d += [(0x01, 0x116, nil, "moveLeft"), (0x01, 0x117, nil, "moveRight"),
+                  (0x01, 0x118, nil, "moveUp"), (0x01, 0x119, nil, "moveDown"),
+                  (0x01, 0x11B, 1000, nil), (0x01, 0x115, 1001, nil)]
+        }
+        return d
+    }
+
+    func seedPad(_ name: String, force: Bool) {
+        guard let l = padLayouts[name] else { return }
+        let flag = "padSeeded.\(name)"
+        if !force {
+            if UserDefaults.standard.bool(forKey: flag) { return }
+            UserDefaults.standard.set(true, forKey: flag)
+            if rows.contains(where: { $0.device == name }) { return }     // kullanıcının atamaları varsa dokunma
+        } else {
+            for r in rows where r.device == name && r.layer == 0 {
+                list.removeArrangedSubview(r.view); r.view.removeFromSuperview()
+            }
+            rows.removeAll { $0.device == name && $0.layer == 0 }
+        }
+        for (pg, us, key, mouse) in padDefaults(l) {
+            addRow(Row(device: name, page: pg, usage: us, k1: key, k2: nil, mouse: mouse, layer: 0), filter: false)
+        }
+        commit(); applyFilter()
+    }
+
+    @objc func loadPadDefaults() {
+        guard !padLayouts.isEmpty else {
+            last.stringValue = L("Önce Xbox kolunu Bluetooth ile bağla.", "Connect the Xbox controller first.")
+            return
+        }
+        for n in padLayouts.keys { seedPad(n, force: true) }
+        last.stringValue = L("Xbox varsayılan atamaları yüklendi.", "Xbox default mappings loaded.")
+    }
+
     func addDevice(_ name: String) {
+        seedPad(name, force: false)
         guard !devices.contains(name) else { return }
         devices.append(name)
         popup.addItem(withTitle: name)
@@ -833,10 +908,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         daemonChk.toolTip = L("Uygulama kapalıyken de kombinasyonu dinler: kapalıysa açar, açıksa kapatır.",
                               "Keeps listening while the app is closed: opens it if closed, quits it if open.")
         updateComboUI()
+        padDefaultsBtn.target = self; padDefaultsBtn.action = #selector(loadPadDefaults)
+        padDefaultsBtn.bezelStyle = .rounded; padDefaultsBtn.controlSize = .small
+        padDefaultsBtn.toolTip = L("Bağlı Xbox kolunun atamalarını varsayılana sıfırlar (Profil 1).", "Resets the connected Xbox controller's mappings to defaults (Profile 1).")
 
         var views: [NSView] = [Layout.row([title, exitBtn]), perm,
                                Layout.row([assignBtn, layerBtn, layerClear], spacing: 6), last,
-                               Layout.row([comboBtn, comboClear], spacing: 6), daemonChk,
+                               Layout.row([comboBtn, comboClear], spacing: 6), daemonChk, padDefaultsBtn,
                                Layout.row([devLbl, popup])]
         views.append(contentsOf: [moveSpeed, scrollSpeed, swipeV, swipeH].map { $0.view as NSView })
         views.append(contentsOf: [profLbl, seg] as [NSView])
