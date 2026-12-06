@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Derle
-        run: ./build.sh
+        run: bash build.sh
 
       - name: Zip oluştur
         run: ditto -c -k --keepParent "build/Mac Remote.app" MacRemote-macos.zip
