@@ -206,6 +206,13 @@ let mouseOptions: [(String, String)] = [
     ("", L("Klavye tuşu", "Keyboard key")),
     ("left", L("🖱 Sol tık", "🖱 Left click")), ("right", L("🖱 Sağ tık", "🖱 Right click")),
     ("middle", L("🖱 Orta tık", "🖱 Middle click")), ("double", L("🖱 Çift tık", "🖱 Double click")),
+    ("back", L("🖱 Geri tuşu", "🖱 Back button")), ("forward", L("🖱 İleri tuşu", "🖱 Forward button")),
+    ("triple", L("🖱 Üçlü tık", "🖱 Triple click")),
+    ("button6", L("🖱 6. düğme", "🖱 Button 6")), ("button7", L("🖱 7. düğme", "🖱 Button 7")),
+    ("leftHold", L("🖱 Sol tuşu basılı tut (sürükle)", "🖱 Hold left button (drag)")),
+    ("rightHold", L("🖱 Sağ tuşu basılı tut", "🖱 Hold right button")),
+    ("middleHold", L("🖱 Orta tuşu basılı tut", "🖱 Hold middle button")),
+    ("scrollLeft", L("🖱 Tekerlek sola", "🖱 Wheel left")), ("scrollRight", L("🖱 Tekerlek sağa", "🖱 Wheel right")),
     ("scrollUp", L("🖱 Tekerlek yukarı", "🖱 Wheel up")), ("scrollDown", L("🖱 Tekerlek aşağı", "🖱 Wheel down")),
     ("videoNext", L("📱 Aşağı kaydır", "📱 Swipe down")), ("videoPrev", L("📱 Yukarı kaydır", "📱 Swipe up")),
     ("swipeRight", L("📱 Sağa kaydır", "📱 Swipe right")), ("swipeLeft", L("📱 Sola kaydır", "📱 Swipe left")),
@@ -232,10 +239,38 @@ func clampToDisplays(_ p: CGPoint) -> CGPoint {
     return CGPoint(x: min(max(p.x, all.minX), all.maxX - 1), y: min(max(p.y, all.minY), all.maxY - 1))
 }
 
+// Basılı tutulan fare tuşu (sürükleme için): "leftHold" / "rightHold" / "middleHold"
+var heldMouse: String?
+func mouseHold(_ kind: String, down: Bool) {
+    let p = cursorPos()
+    var downT = CGEventType.leftMouseDown, upT = CGEventType.leftMouseUp, btn = CGMouseButton.left
+    switch kind {
+    case "rightHold": downT = .rightMouseDown; upT = .rightMouseUp; btn = .right
+    case "middleHold": downT = .otherMouseDown; upT = .otherMouseUp; btn = .center
+    default: break
+    }
+    if down {
+        if heldMouse != nil { return }
+        heldMouse = kind
+    } else {
+        guard heldMouse == kind else { return }
+        heldMouse = nil
+    }
+    CGEvent(mouseEventSource: hidSource, mouseType: down ? downT : upT, mouseCursorPosition: p, mouseButton: btn)?
+        .post(tap: .cghidEventTap)
+}
+
 func moveCursor(dx: Double, dy: Double) {
     let old = cursorPos()
     let np = clampToDisplays(CGPoint(x: old.x + dx, y: old.y + dy))
-    guard let e = CGEvent(mouseEventSource: hidSource, mouseType: .mouseMoved, mouseCursorPosition: np, mouseButton: .left) else { return }
+    var mt = CGEventType.mouseMoved, mb = CGMouseButton.left
+    switch heldMouse {                                     // tuş basılıyken hareket = sürükleme olayı
+    case "leftHold": mt = .leftMouseDragged
+    case "rightHold": mt = .rightMouseDragged; mb = .right
+    case "middleHold": mt = .otherMouseDragged; mb = .center
+    default: break
+    }
+    guard let e = CGEvent(mouseEventSource: hidSource, mouseType: mt, mouseCursorPosition: np, mouseButton: mb) else { return }
     e.setIntegerValueField(.mouseEventDeltaX, value: Int64(np.x - old.x))
     e.setIntegerValueField(.mouseEventDeltaY, value: Int64(np.y - old.y))
     e.post(tap: .cghidEventTap)
@@ -247,13 +282,18 @@ func mouseClick(_ kind: String) {
     switch kind {
     case "right": downT = .rightMouseDown; upT = .rightMouseUp; btn = .right
     case "middle": downT = .otherMouseDown; upT = .otherMouseUp; btn = .center
+    case "back": downT = .otherMouseDown; upT = .otherMouseUp; btn = CGMouseButton(rawValue: 3) ?? .center
+    case "forward": downT = .otherMouseDown; upT = .otherMouseUp; btn = CGMouseButton(rawValue: 4) ?? .center
+    case "button6": downT = .otherMouseDown; upT = .otherMouseUp; btn = CGMouseButton(rawValue: 5) ?? .center
+    case "button7": downT = .otherMouseDown; upT = .otherMouseUp; btn = CGMouseButton(rawValue: 6) ?? .center
     default: break
     }
-    let times = (kind == "double") ? 2 : 1
+    let times = (kind == "double") ? 2 : (kind == "triple") ? 3 : 1
     for i in 1...times {
         for t in [downT, upT] {
             if let e = CGEvent(mouseEventSource: hidSource, mouseType: t, mouseCursorPosition: p, mouseButton: btn) {
                 e.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+                e.setIntegerValueField(.mouseEventButtonNumber, value: Int64(btn.rawValue))
                 e.post(tap: .cghidEventTap)
             }
         }
@@ -419,6 +459,8 @@ enum Hold {
         case "moveRight": moveCursor(dx: v, dy: 0)
         case "scrollUp": mouseScroll(sc)
         case "scrollDown": mouseScroll(-sc)
+        case "scrollLeft": mouseScrollH(sc)
+        case "scrollRight": mouseScrollH(-sc)
         default: break
         }
     }
@@ -493,6 +535,88 @@ func handleGamepad(_ el: IOHIDElement, _ value: IOHIDValue, _ d: DevInfo) {
         let was = padState["\(dk)|\(u)"] ?? false
         padEmit(d, dk, u, was ? n > 0.3 : n > 0.6)
     }
+}
+
+// ---------- Aç/kapat kombinasyonu + arka plan dinleyicisi ----------
+// Kombinasyon: birlikte basılı tutulacak kumanda tuşları ("cihaz|sayfa|kullanım" listesi).
+// Arka plan dinleyicisi (--daemon) oturum açılışında başlar; uygulama kapalıysa açar, açıksa kapatır.
+var comboKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "toggleCombo") ?? [])
+var comboHeld = Set<String>()
+var comboFired = false
+func comboFeed(_ base: String, _ down: Bool, _ fire: () -> Void) {
+    guard comboKeys.contains(base) else { return }
+    if down {
+        comboHeld.insert(base)
+        if comboHeld == comboKeys && !comboFired { comboFired = true; fire() }
+    } else {
+        comboHeld.remove(base); comboFired = false
+    }
+}
+
+let daemonLabel = "com.example.kumandamac.daemon"
+var daemonPlistURL: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(daemonLabel).plist") }
+var guiPidURL: URL {
+    let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MacRemote")
+    try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+    return d.appendingPathComponent("gui.pid")
+}
+func writeGUIPid() { try? "\(getpid())".write(to: guiPidURL, atomically: true, encoding: .utf8) }
+func removeGUIPid() { try? FileManager.default.removeItem(at: guiPidURL) }
+func runningGUI() -> NSRunningApplication? {
+    guard let s = try? String(contentsOf: guiPidURL, encoding: .utf8),
+          let pid = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)), pid != getpid(),
+          let a = NSRunningApplication(processIdentifier: pid),
+          a.bundleIdentifier == Bundle.main.bundleIdentifier, !a.isTerminated else { return nil }
+    return a
+}
+
+func launchctl(_ args: [String]) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/launchctl"); p.arguments = args
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    try? p.run(); p.waitUntilExit()
+}
+func installDaemon(force: Bool = false) {
+    guard let exe = Bundle.main.executablePath else { return }
+    let plist: [String: Any] = ["Label": daemonLabel, "ProgramArguments": [exe, "--daemon"],
+                                "RunAtLoad": true, "KeepAlive": true, "ProcessType": "Background",
+                                "AbandonProcessGroup": true]
+    guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else { return }
+    if !force, (try? Data(contentsOf: daemonPlistURL)) == data { return }     // zaten güncel
+    try? FileManager.default.createDirectory(at: daemonPlistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? data.write(to: daemonPlistURL)
+    let dom = "gui/\(getuid())"
+    launchctl(["bootout", "\(dom)/\(daemonLabel)"])
+    launchctl(["bootstrap", dom, daemonPlistURL.path])
+}
+func uninstallDaemon() {
+    launchctl(["bootout", "gui/\(getuid())/\(daemonLabel)"])
+    try? FileManager.default.removeItem(at: daemonPlistURL)
+}
+
+// Dinleyici: uygulama açıksa kapatır, kapalıysa açar
+func toggleGUI() {
+    if let a = runningGUI() {
+        NSSound(named: "Bottle")?.play()
+        a.terminate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if !a.isTerminated { a.forceTerminate() } }
+    } else {
+        NSSound(named: "Pop")?.play()
+        let c = NSWorkspace.OpenConfiguration()
+        c.createsNewApplicationInstance = true     // dinleyici aynı uygulama paketi; yeni örnek başlat
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: c) { _, _ in }
+    }
+}
+func runDaemon() -> Never {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    onHID = { dev, page, usage, down in comboFeed("\(dev)|\(page)|\(usage)", down) { toggleGUI() } }
+    _ = startHID()
+    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in      // kombinasyon değişirse yeniden oku
+        comboKeys = Set(UserDefaults.standard.stringArray(forKey: "toggleCombo") ?? [])
+    }
+    app.run()
+    exit(0)
 }
 
 func startHID() -> IOReturn {
@@ -624,6 +748,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var profile = 0                      // 0, 1, 2 -> Profil 1, 2, 3
     let profileCount = 3
     var pickingLayer = false
+    var recordingCombo = false
+    var comboAcc = Set<String>(), comboDown = Set<String>()
+    let comboBtn = NSButton(title: "", target: nil, action: nil)
+    let comboClear = NSButton(title: "✕", target: nil, action: nil)
+    let daemonChk = NSButton(checkboxWithTitle: L("Arka planda dinle (açılışta başlat)", "Listen in background (start at login)"), target: nil, action: nil)
+    var daemonEnabled: Bool { UserDefaults.standard.bool(forKey: "daemonEnabled") }
     var lastProfileSwitch = Date.distantPast
     var lastHide = Date.distantPast
     var busy = false                     // diyalog açıkken pencere gizlenmesin
@@ -691,9 +821,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         seg.selectedSegment = 0; seg.segmentDistribution = .fillEqually
         seg.widthAnchor.constraint(equalToConstant: Layout.w).isActive = true
         updateLayerUI()
+        comboBtn.target = self; comboBtn.action = #selector(pickComboTapped)
+        comboBtn.bezelStyle = .rounded; comboBtn.lineBreakMode = .byTruncatingTail
+        comboBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        comboClear.target = self; comboClear.action = #selector(clearCombo)
+        comboClear.bezelStyle = .rounded; comboClear.toolTip = L("Kombinasyonu kaldır", "Remove combo")
+        comboClear.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        daemonChk.target = self; daemonChk.action = #selector(daemonToggled)
+        daemonChk.font = .systemFont(ofSize: 11)
+        daemonChk.state = daemonEnabled ? .on : .off
+        daemonChk.toolTip = L("Uygulama kapalıyken de kombinasyonu dinler: kapalıysa açar, açıksa kapatır.",
+                              "Keeps listening while the app is closed: opens it if closed, quits it if open.")
+        updateComboUI()
 
         var views: [NSView] = [Layout.row([title, exitBtn]), perm,
                                Layout.row([assignBtn, layerBtn, layerClear], spacing: 6), last,
+                               Layout.row([comboBtn, comboClear], spacing: 6), daemonChk,
                                Layout.row([devLbl, popup])]
         views.append(contentsOf: [moveSpeed, scrollSpeed, swipeV, swipeH].map { $0.view as NSView })
         views.append(contentsOf: [profLbl, seg] as [NSView])
@@ -792,6 +935,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupStatusItem()
 
         hidErr = startHID()
+        writeGUIPid()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in removeGUIPid() }
+        if daemonEnabled { installDaemon() }       // uygulama yeri değiştiyse dinleyiciyi güncelle
+        updateComboUI()
         refreshPerm()
         // İkon modu: kayıtlı atama varsa pencere gizli başlar; ilk kurulumda ayar için açılır
         if rows.isEmpty { showWindow() }
@@ -921,6 +1068,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         layerBtn.toolTip = L("Profil tuşu olacak kumanda tuşuna bas", "Press the remote key to use as the profile key")
     }
 
+    func updateComboUI() {
+        if recordingCombo {
+            comboBtn.title = L("Tuşlara birlikte bas, sonra bırak…", "Hold the keys together, then release…"); return
+        }
+        if comboKeys.isEmpty {
+            comboBtn.title = L("Aç/kapat kombinasyonu: Seç…", "Open/quit combo: Choose…")
+            comboBtn.toolTip = L("Gamepad'de birlikte basılacak tuşları seç", "Choose the gamepad keys to press together")
+            return
+        }
+        let parts: [String] = comboKeys.sorted().map { k in
+            let p = k.split(separator: "|").map(String.init)
+            if p.count >= 3, let pg = Int(p[p.count - 2]), let us = Int(p[p.count - 1]) { return codeLabel(pg, us) }
+            return k
+        }
+        comboBtn.title = L("Aç/kapat: ", "Open/quit: ") + parts.joined(separator: " + ")
+        comboBtn.toolTip = L("Değiştirmek için tıkla", "Click to change")
+    }
+
+    @objc func pickComboTapped() {
+        recordingCombo = true; comboAcc = []; comboDown = []; updateComboUI()
+    }
+
+    @objc func clearCombo() {
+        recordingCombo = false; comboKeys = []; comboHeld = []
+        UserDefaults.standard.removeObject(forKey: "toggleCombo")
+        updateComboUI()
+    }
+
+    @objc func daemonToggled() {
+        let on = daemonChk.state == .on
+        UserDefaults.standard.set(on, forKey: "daemonEnabled")
+        if on { installDaemon(force: true) } else { uninstallDaemon() }
+    }
+
     @objc func pickLayerTapped() { pickingLayer = true; updateLayerUI() }
 
     @objc func clearLayer() {
@@ -979,7 +1160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let mo = m.mouse {
             switch mo {
             case "app": if down, let path = m.app { openApp(path) }
-            case "left", "right", "middle", "double": if down { mouseClick(mo) }
+            case "left", "right", "middle", "double", "triple", "back", "forward", "button6", "button7": if down { mouseClick(mo) }
+            case "leftHold", "rightHold", "middleHold": mouseHold(mo, down: down)
             case "videoNext": if down { swipe(.down) }
             case "videoPrev": if down { swipe(.up) }
             case "swipeRight": if down { swipe(.right) }
@@ -993,8 +1175,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func handle(_ dev: String, _ page: Int, _ usage: Int, _ down: Bool) {
-        if let s = selected, dev != s { return }
         let base = "\(dev)|\(page)|\(usage)"
+
+        // Aç/kapat kombinasyonunu kaydet: tuşlara birlikte bas, hepsini bırakınca kaydedilir
+        if recordingCombo {
+            if down { comboAcc.insert(base); comboDown.insert(base) } else { comboDown.remove(base) }
+            if !comboAcc.isEmpty && comboDown.isEmpty {
+                comboKeys = comboAcc; comboHeld = []; recordingCombo = false
+                UserDefaults.standard.set(Array(comboAcc), forKey: "toggleCombo")
+                updateComboUI()
+            }
+            return
+        }
+        // Arka plan dinleyicisi kapalıysa kombinasyon uygulamayı yalnızca kapatır (dinleyici açıksa o halleder)
+        if !daemonEnabled && !assigning && !pickingLayer { comboFeed(base, down) { NSApp.terminate(nil) } }
+
+        if let s = selected, dev != s { return }
 
         // Profil tuşunu seçme
         if pickingLayer {
@@ -1007,6 +1203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Atama modu: yeni tuşlar için satır oluştur, atamaları çalıştırma
         if assigning {
+            if let h = heldMouse { mouseHold(h, down: false) }    // takılı kalmasın
             guard down else { return }
             let key = base + "|\(editLayer)"
             last.stringValue = L("Son sinyal: ", "Last signal: ") + "\(dev) · \(sourceName(page, usage))"
@@ -1025,7 +1222,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        if !down { Hold.release(base); return }
+        if !down {
+            Hold.release(base)
+            if let mo = table[base + "|\(profile)"]?.mouse, mo.hasSuffix("Hold") { mouseHold(mo, down: false) }
+            return
+        }
         guard let m = table[base + "|\(profile)"] else { return }
         execute(m, base, true)
     }
@@ -1076,8 +1277,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.setActivationPolicy(.accessory)   // Dock'ta görünmez, yalnızca menü çubuğu ikonu
-app.run()
+if CommandLine.arguments.contains("--daemon") {
+    runDaemon()                       // arka plan dinleyicisi: arayüz yok
+} else {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)   // Dock'ta görünmez, yalnızca menü çubuğu ikonu
+    app.run()
+}

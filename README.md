@@ -48,6 +48,9 @@ Uygulama **ikon modunda** çalışır: Dock'ta görünmez, yalnızca menü çubu
 
 Atama modundayken kumandadaki tuşlar atamalarını çalıştırmaz, böylece kutuları doldururken yanlışlıkla işlem tetiklenmez.
 
+## Gamepad ile uygulamayı aç/kapat
+Pencerede **Aç/kapat kombinasyonu** düğmesine tıkla, gamepad'de istediğin tuşlara (ör. Menü + Görünüm) **birlikte bas**, hepsini bırak; kombinasyon kaydedilir. **Arka planda dinle** kutusunu işaretlersen küçük bir dinleyici oturum açılışında başlar (LaunchAgent) ve uygulama kapalıyken de kombinasyonu bekler: uygulama kapalıysa **açar**, açıksa **kapatır**. Kutu işaretli değilse kombinasyon yalnızca açık uygulamayı kapatır. Uygulamayı taşırsan bir kez açman yeterli, dinleyici yeni yolu kendisi günceller. Dinleyici de **Giriş İzleme** izni ister (uygulamayla aynı izin).
+
 ## Profiller (3 profil, tek basışla geçiş)
 **Atamayı başlat** düğmesinin sağındaki **Profil tuşu** düğmesine tıklayıp kumandada bir tuşa basarak profil tuşunu seç (yanındaki ✕ ile kaldırılır). O tuşa **her basışta** sıradaki profile geçilir: Profil 1 → Profil 2 → Profil 3 → Profil 1. Geçişte kısa bir "pop" sesi çalar; aktif profil pencerede "Aktif profil" satırında yazar.
 
