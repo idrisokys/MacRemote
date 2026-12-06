@@ -47,7 +47,20 @@ let names: [Int: String] = [
     58:"⌥ Option",61:"⌥ Option (\(rt))",59:"⌃ Control",62:"⌃ Control (\(rt))",63:"fn",
     43:",",47:".",44:"/",41:";",39:"'",33:"[",30:"]",42:"\\",27:"-",24:"=",50:"`"
 ]
-func keyName(_ c: Int) -> String { names[c] ?? L("Tuş#", "Key#") + "\(c)" }
+// Medya/sistem tuşları (ses, parlaklık…): kod = 1000 + NX tuş numarası
+let mediaNames: [Int: String] = [
+    0:L("🔊 Ses +","🔊 Vol +"), 1:L("🔉 Ses −","🔉 Vol −"), 7:L("🔇 Sessiz","🔇 Mute"),
+    2:L("☀︎ Parlaklık +","☀︎ Bright +"), 3:L("☀︎ Parlaklık −","☀︎ Bright −"),
+    16:L("⏯ Oynat/Duraklat","⏯ Play/Pause"), 17:L("⏭ Sonraki","⏭ Next"), 18:L("⏮ Önceki","⏮ Previous"),
+    21:L("⌨︎ Klavye ışığı +","⌨︎ Kbd light +"), 22:L("⌨︎ Klavye ışığı −","⌨︎ Kbd light −"), 23:L("⌨︎ Klavye ışığı aç/kapa","⌨︎ Kbd light toggle"),
+    14:L("⏏ Çıkar","⏏ Eject")
+]
+// Bazı klavyelerde ses/parlaklık normal tuş kodu olarak gelir → medya koduna çevrilir
+let keyToMedia: [Int: Int] = [72: 1000, 73: 1001, 74: 1007, 144: 1002, 145: 1003]
+func keyName(_ c: Int) -> String {
+    if c >= 1000 { return mediaNames[c - 1000] ?? L("Medya#", "Media#") + "\(c - 1000)" }
+    return names[c] ?? L("Tuş#", "Key#") + "\(c)"
+}
 
 // Tuş kutusunda az yer kaplaması için kısa gösterim (değiştirici tuşlar yalnızca simge)
 func keyShort(_ c: Int) -> String {
@@ -133,7 +146,16 @@ let hidSource = CGEventSource(stateID: .hidSystemState)   // tek kez oluşturulu
 let fnKeys: Set<Int> = [123, 124, 125, 126, 115, 116, 117, 119, 121,
                         122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
 
+func postMedia(_ nx: Int, down: Bool) {
+    let st = down ? 0xA : 0xB
+    NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                       modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(st << 8)), timestamp: 0,
+                       windowNumber: 0, context: nil, subtype: 8,
+                       data1: (nx << 16) | (st << 8), data2: -1)?.cgEvent?.post(tap: .cghidEventTap)
+}
+
 func postKey(_ code: Int, down: Bool, flags: CGEventFlags) {
+    if code >= 1000 { postMedia(code - 1000, down: down); return }
     if modFlag[code] != nil {
         // Değiştirici tuşlar (⌘ ⇧ ⌥ ⌃ fn) gerçek klavyede "flagsChanged" olayıdır
         if let e = CGEvent(source: hidSource) {
@@ -743,9 +765,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rebuildTable()
 
         // Klavyeden tuş yakalama (kutular için)
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { ev in
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .systemDefined]) { ev in
             guard let box = activeBox else { return ev }
-            let code = Int(ev.keyCode)
+            if ev.type == .systemDefined {                       // ses / parlaklık / oynat vb. medya tuşları
+                guard ev.subtype.rawValue == 8 else { return ev }
+                let nx = (ev.data1 & 0xFFFF0000) >> 16
+                let isDown = ((ev.data1 & 0xFF00) >> 8) == 0xA
+                guard isDown else { return nil }
+                activeBox = nil
+                box.set(1000 + nx)
+                return nil
+            }
+            var code = Int(ev.keyCode)
+            if let m = keyToMedia[code] { code = m }
             if ev.type == .flagsChanged {
                 guard let f = modNSFlag[code], ev.modifierFlags.contains(f) else { return nil }
             }
