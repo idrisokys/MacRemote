@@ -193,6 +193,20 @@ func performMapping(_ m: Mapping) {
     }
 }
 
+// Üstteki menü çubuğunu otomatik gizle/göster (Sistem Ayarları'ndaki seçeneğin aynısı; ilk kullanımda Otomasyon izni sorar)
+func toggleMenuBarAutoHide() {
+    let src = """
+    tell application "System Events"
+        tell dock preferences
+            set autohide menu bar to not autohide menu bar
+        end tell
+    end tell
+    """
+    var err: NSDictionary?
+    NSAppleScript(source: src)?.executeAndReturnError(&err)
+    if err != nil { NSSound(named: "Basso")?.play() }
+}
+
 func openApp(_ path: String) {
     NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path),
                                        configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
@@ -219,6 +233,7 @@ let mouseOptions: [(String, String)] = [
     ("gesture", L("✍️ Hareket çiz", "✍️ Draw gesture")),
     ("moveUp", L("🖱 İmleç yukarı", "🖱 Cursor up")), ("moveDown", L("🖱 İmleç aşağı", "🖱 Cursor down")),
     ("moveLeft", L("🖱 İmleç sola", "🖱 Cursor left")), ("moveRight", L("🖱 İmleç sağa", "🖱 Cursor right")),
+    ("menubar", L("🖥 Menü çubuğunu gizle/göster", "🖥 Hide/show menu bar")),
     ("app", L("🚀 Uygulama aç", "🚀 Open app"))
 ]
 
@@ -809,6 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (0x09, o ? 7 : 5, [], "right"),             // L (LB) → sağ tık
             (0x09, o ? 15 : 10, [], "back"),            // R3 (sağ çubuğa bas) → fare geri tuşu
             (0x09, o ? 14 : 9, [59, 55, 3], nil),       // L3 (sol çubuğa bas) → ⌃ ⌘ F
+            (0x0C, 0xB2, [], "menubar"),                // Paylaş (Share) tuşu → menü çubuğunu gizle/göster
             (0x01, 0x100, [126], nil), (0x01, 0x102, [125], nil),       // D-pad → yön tuşları
             (0x01, 0x103, [123], nil), (0x01, 0x101, [124], nil),
             (0x01, 0x110, [], "scrollLeft"), (0x01, 0x111, [], "scrollRight"),   // sol çubuk → kaydırma
@@ -1252,6 +1268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let mo = m.mouse {
             switch mo {
             case "app": if down, let path = m.app { openApp(path) }
+            case "menubar": if down { toggleMenuBarAutoHide() }
             case "left", "right", "middle", "double", "triple", "back", "forward", "button6", "button7": if down { mouseClick(mo) }
             case "leftHold", "rightHold", "middleHold": mouseHold(mo, down: down)
             case "videoNext": if down { swipe(.down) }
