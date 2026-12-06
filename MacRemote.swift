@@ -207,6 +207,15 @@ func toggleMenuBarAutoHide() {
     if err != nil { NSSound(named: "Basso")?.play() }
 }
 
+// Uygulamayı yaygın klasörlerde ada göre bul (ör. "Nuvio" → /Applications/Nuvio.app)
+func findApp(_ name: String) -> String? {
+    for d in ["/Applications", NSHomeDirectory() + "/Applications", "/Applications/Utilities", "/System/Applications"] {
+        let p = "\(d)/\(name).app"
+        if FileManager.default.fileExists(atPath: p) { return p }
+    }
+    return NSWorkspace.shared.fullPath(forApplication: name)
+}
+
 func openApp(_ path: String) {
     NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path),
                                        configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
@@ -824,7 +833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (0x09, o ? 7 : 5, [], "right"),             // L (LB) → sağ tık
             (0x09, o ? 15 : 10, [], "back"),            // R3 (sağ çubuğa bas) → fare geri tuşu
             (0x09, o ? 14 : 9, [59, 55, 3], nil),       // L3 (sol çubuğa bas) → ⌃ ⌘ F
-            (0x0C, 0xB2, [], "menubar"),                // Paylaş (Share) tuşu → menü çubuğunu gizle/göster
+            (0x0C, 0xB2, [], "app"),                    // Paylaş (Share) tuşu → Nuvio uygulamasını aç
             (0x01, 0x100, [126], nil), (0x01, 0x102, [125], nil),       // D-pad → yön tuşları
             (0x01, 0x103, [123], nil), (0x01, 0x101, [124], nil),
             (0x01, 0x110, [], "scrollLeft"), (0x01, 0x111, [], "scrollRight"),   // sol çubuk → kaydırma
@@ -857,7 +866,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         for (pg, us, ks, mouse) in padDefaults(l) {
             addRow(Row(device: name, page: pg, usage: us, k1: ks.first, k2: ks.count > 1 ? ks[1] : nil,
-                       k3: ks.count > 2 ? ks[2] : nil, mouse: mouse, layer: 0), filter: false)
+                       k3: ks.count > 2 ? ks[2] : nil, mouse: mouse,
+                       appPath: mouse == "app" ? findApp("Nuvio") : nil, layer: 0), filter: false)
         }
         commit(); applyFilter()
     }
